@@ -6,9 +6,13 @@ ChatGPT Plus 多账号号池 → Codex 兼容 API，供 Codex CLI 直接调用�
 
 ```
 Codex CLI (或任意 OpenAI SDK)
-  ↓ /v1/responses  (127.0.0.1:8080)
+  ↓ /v1/*  (127.0.0.1:8080)
+ccvip-proxy (Node.js, proxy-server.js)
+  ├─ /v1/images/generations → 转为 Responses API image_generation tool
+  └─ 其他请求 → 原样透传
+  ↓ /v1/*
 codex-proxy (icebear0828/codex-proxy)  ← 号池调度 + 协议兼容 + TLS 指纹伪装
-  ↓ HTTP proxy                      
+  ↓ HTTP proxy
 WARP 容器 (warp-0 ~ warp-3)           ← 干净出口 IP (1080/tcp)
   ↓
 ChatGPT (chatgpt.com)
@@ -62,6 +66,12 @@ rtk docker compose logs -f codex-proxy
 
 # 重启 codex-proxy（改配后）
 rtk docker compose restart codex-proxy
+
+# 重启 proxy（改 proxy-server.js 后）
+systemctl --user restart ccvip-proxy
+
+# 查看 proxy 日志
+journalctl --user -u ccvip-proxy --no-pager -n 20
 
 # 拉新镜像并重建
 rtk docker compose pull codex-proxy

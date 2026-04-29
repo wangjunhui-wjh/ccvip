@@ -108,7 +108,7 @@ services:
     container_name: codex-proxy
     restart: unless-stopped
     ports:
-      - "0.0.0.0:${PROXY_PORT:-8080}:8080"
+      - "127.0.0.1:8081:8080"
     depends_on:
       warp-0:
         condition: service_healthy
