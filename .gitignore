@@ -1,0 +1,15 @@
+# codex-proxy 运行时/敏感数据（含 token、账号信息）
+codex-data/
+
+# WARP 数据
+warpdata/
+
+# 环境变量
+.env
+
+# Claude Code 本地配置
+.claude/
+
+# 临时文件
+tmp_*
+/tmp/

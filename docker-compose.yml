@@ -1,0 +1,132 @@
+services:
+  warp-0:
+    image: caomingjun/warp:latest
+    container_name: warp-0
+    restart: unless-stopped
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      - WARP_SLEEP=5
+    cap_add:
+      - MKNOD
+      - AUDIT_WRITE
+      - NET_ADMIN
+    sysctls:
+      - net.ipv6.conf.all.disable_ipv6=0
+      - net.ipv4.conf.all.src_valid_mark=1
+    volumes:
+      - ./warpdata/0:/var/lib/cloudflare-warp
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD", "curl", "-f", "-s", "-m", "10", "https://www.google.com"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  warp-1:
+    image: caomingjun/warp:latest
+    container_name: warp-1
+    restart: unless-stopped
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      - WARP_SLEEP=5
+    cap_add:
+      - MKNOD
+      - AUDIT_WRITE
+      - NET_ADMIN
+    sysctls:
+      - net.ipv6.conf.all.disable_ipv6=0
+      - net.ipv4.conf.all.src_valid_mark=1
+    volumes:
+      - ./warpdata/1:/var/lib/cloudflare-warp
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD", "curl", "-f", "-s", "-m", "10", "https://www.google.com"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  warp-2:
+    image: caomingjun/warp:latest
+    container_name: warp-2
+    restart: unless-stopped
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      - WARP_SLEEP=5
+    cap_add:
+      - MKNOD
+      - AUDIT_WRITE
+      - NET_ADMIN
+    sysctls:
+      - net.ipv6.conf.all.disable_ipv6=0
+      - net.ipv4.conf.all.src_valid_mark=1
+    volumes:
+      - ./warpdata/2:/var/lib/cloudflare-warp
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD", "curl", "-f", "-s", "-m", "10", "https://www.google.com"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  warp-3:
+    image: caomingjun/warp:latest
+    container_name: warp-3
+    restart: unless-stopped
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      - WARP_SLEEP=5
+    cap_add:
+      - MKNOD
+      - AUDIT_WRITE
+      - NET_ADMIN
+    sysctls:
+      - net.ipv6.conf.all.disable_ipv6=0
+      - net.ipv4.conf.all.src_valid_mark=1
+    volumes:
+      - ./warpdata/3:/var/lib/cloudflare-warp
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD", "curl", "-f", "-s", "-m", "10", "https://www.google.com"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  codex-proxy:
+    image: ghcr.io/icebear0828/codex-proxy:latest
+    container_name: codex-proxy
+    restart: unless-stopped
+    ports:
+      - "0.0.0.0:${PROXY_PORT:-8080}:8080"
+    depends_on:
+      warp-0:
+        condition: service_healthy
+      warp-1:
+        condition: service_healthy
+      warp-2:
+        condition: service_healthy
+      warp-3:
+        condition: service_healthy
+    networks:
+      - internal
+    volumes:
+      - ./codex-data:/app/data
+      - ./codex-config:/app/config
+    environment:
+      - NODE_ENV=production
+      - PORT=8080
+
+networks:
+  internal:
+    driver: bridge
