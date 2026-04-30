@@ -8,7 +8,8 @@ ChatGPT Plus 多账号号池 → Codex 兼容 API，供 Codex CLI 直接调用�
 Codex CLI (或任意 OpenAI SDK)
   ↓ /v1/*  (127.0.0.1:8080)
 ccvip-proxy (Node.js, proxy-server.js)
-  ├─ /v1/images/generations → 转为 Responses API image_generation tool
+  ├─ /v1/images/generations → 转为 Responses API image_generation tool (生图)
+  ├─ /v1/images/edits       → 转为 Responses API image_generation tool (修图)
   └─ 其他请求 → 原样透传
   ↓ /v1/*
 codex-proxy (icebear0828/codex-proxy)  ← 号池调度 + 协议兼容 + TLS 指纹伪装

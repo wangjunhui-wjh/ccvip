@@ -1,5 +1,4 @@
 const http = require("http");
-const https = require("https");
 
 const UPSTREAM = process.env.UPSTREAM || "http://127.0.0.1:8081";
 const PORT = parseInt(process.env.PORT || "8080", 10);
@@ -22,7 +21,6 @@ function proxyRequest(clientReq, clientRes, targetPath) {
     path: upstream.pathname + upstream.search,
     headers: { ...clientReq.headers, host: upstream.hostname },
   };
-
   const preq = http.request(opts, (pres) => {
     copyHeaders(pres.headers, clientRes);
     clientRes.writeHead(pres.statusCode, pres.headers);
@@ -44,82 +42,50 @@ function readBody(req) {
   });
 }
 
-async function handleImageGeneration(clientReq, clientRes) {
-  let input;
-  try {
-    const body = await readBody(clientReq);
-    input = JSON.parse(body.toString());
-  } catch {
-    clientRes.writeHead(400, { "Content-Type": "application/json" });
-    return clientRes.end(JSON.stringify({ error: { message: "Invalid JSON", type: "invalid_request_error" } }));
+function jsonError(res, code, msg) {
+  res.writeHead(code, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ error: { message: msg, type: "invalid_request_error" } }));
+}
+
+function authHeaders(clientReq) {
+  const h = {};
+  if (clientReq.headers.authorization) h.Authorization = clientReq.headers.authorization;
+  if (clientReq.headers["x-api-key"]) h["x-api-key"] = clientReq.headers["x-api-key"];
+  if (clientReq.headers["codex-proxy-key"]) h["codex-proxy-key"] = clientReq.headers["codex-proxy-key"];
+  return h;
+}
+
+function buildResponsesReq(model, promptText, imageUrls, tool) {
+  const content = [{ type: "input_text", text: promptText }];
+  for (const url of imageUrls) {
+    content.push({ type: "input_image", image_url: url });
   }
-
-  const prompt = input.prompt?.trim();
-  if (!prompt) {
-    clientRes.writeHead(400, { "Content-Type": "application/json" });
-    return clientRes.end(JSON.stringify({ error: { message: "prompt is required", type: "invalid_request_error" } }));
-  }
-
-  const size = input.size || "1024x1024";
-  const n = Math.min(Math.max(input.n || 1, 1), 4);
-
-  const imageTool = {
-    type: "image_generation",
-    action: "generate",
-    model: IMAGE_TOOL_MODEL,
-    size,
-    output_format: "png",
-  };
-  if (input.quality) imageTool.quality = input.quality;
-
-  const responsesReq = {
-    model: input.model || "gpt-5.4",
+  const req = {
+    model: model || "gpt-5.4",
     instructions: "",
-    input: [{ type: "message", role: "user", content: [{ type: "input_text", text: prompt }] }],
-    tools: [imageTool],
+    input: [{ type: "message", role: "user", content }],
+    tools: [tool],
     tool_choice: { type: "image_generation" },
     stream: true,
     store: false,
     reasoning: { effort: "medium", summary: "auto" },
   };
+  return req;
+}
 
-  const upstream = new URL(UPSTREAM + "/v1/responses");
-  const headers = {
-    "Content-Type": "application/json",
-    Authorization: clientReq.headers.authorization || "",
-  };
-  if (clientReq.headers["x-api-key"]) headers["x-api-key"] = clientReq.headers["x-api-key"];
-  if (clientReq.headers["codex-proxy-key"]) headers["codex-proxy-key"] = clientReq.headers["codex-proxy-key"];
-
-  const opts = {
-    method: "POST",
-    hostname: upstream.hostname,
-    port: upstream.port,
-    path: upstream.pathname,
-    headers,
-  };
-
-  const preq = http.request(opts, (pres) => {
-    const chunks = [];
-    pres.on("data", (c) => chunks.push(c));
-    pres.on("end", () => {
-      const raw = Buffer.concat(chunks).toString();
-      const results = extractImagesFromSSE(raw);
-      if (results.length === 0) {
-        clientRes.writeHead(502, { "Content-Type": "application/json" });
-        return clientRes.end(JSON.stringify({ error: { message: "No image generated", type: "server_error" } }));
-      }
-      const data = results.slice(0, n).map((b64) => ({ b64_json: b64 }));
-      clientRes.writeHead(200, { "Content-Type": "application/json" });
-      clientRes.end(JSON.stringify({ created: Math.floor(Date.now() / 1000), data }));
+function upstreamRequest(method, path, headers, body) {
+  return new Promise((resolve, reject) => {
+    const upstream = new URL(UPSTREAM + path);
+    const opts = { method, hostname: upstream.hostname, port: upstream.port, path: upstream.pathname, headers };
+    const preq = http.request(opts, (pres) => {
+      const chunks = [];
+      pres.on("data", (c) => chunks.push(c));
+      pres.on("end", () => resolve(Buffer.concat(chunks).toString()));
     });
+    preq.on("error", reject);
+    if (body) preq.write(JSON.stringify(body));
+    preq.end();
   });
-  preq.on("error", (err) => {
-    clientRes.writeHead(502, { "Content-Type": "application/json" });
-    clientRes.end(JSON.stringify({ error: { message: err.message, type: "proxy_error" } }));
-  });
-  preq.write(JSON.stringify(responsesReq));
-  preq.end();
 }
 
 function extractImagesFromSSE(raw) {
@@ -132,11 +98,9 @@ function extractImagesFromSSE(raw) {
     if (!payload || payload === "[DONE]") continue;
     try {
       const ev = JSON.parse(payload);
-      // response.completed (non-streaming) or response.output_item.done (streaming)
       if (ev.type === "response.output_item.done") {
-        const item = ev.item;
-        if (item?.type === "image_generation_call" && item.result) {
-          results.push(item.result);
+        if (ev.item?.type === "image_generation_call" && ev.item.result) {
+          results.push(ev.item.result);
         }
       } else if (ev.type === "response.completed") {
         const output = ev.response?.output;
@@ -153,10 +117,105 @@ function extractImagesFromSSE(raw) {
   return results;
 }
 
+async function handleImageEdits(clientReq, clientRes) {
+  let input;
+  try {
+    const body = await readBody(clientReq);
+    input = JSON.parse(body.toString());
+  } catch {
+    return jsonError(clientRes, 400, "Invalid JSON");
+  }
+
+  const prompt = input.prompt?.trim();
+  if (!prompt) return jsonError(clientRes, 400, "prompt is required");
+
+  // Collect images from JSON body: image, images[], mask
+  const imageUrls = [];
+  function addImage(url) {
+    if (url && typeof url === "string" && url.trim()) imageUrls.push(url.trim());
+  }
+  addImage(input.image);
+  if (Array.isArray(input.images)) input.images.forEach((u) => addImage(u));
+  // Support image_url format: {image: {image_url: "..."}}
+  if (input.image?.image_url) addImage(input.image.image_url);
+
+  if (imageUrls.length === 0) return jsonError(clientRes, 400, "image is required");
+
+  const tool = {
+    type: "image_generation",
+    action: "edit",
+    model: IMAGE_TOOL_MODEL,
+    output_format: "png",
+  };
+  if (input.size) tool.size = input.size;
+
+  const responsesReq = buildResponsesReq(input.model, prompt, imageUrls, tool);
+
+  try {
+    const raw = await upstreamRequest("POST", "/v1/responses",
+      { "Content-Type": "application/json", ...authHeaders(clientReq) },
+      responsesReq);
+    const results = extractImagesFromSSE(raw);
+    if (results.length === 0) {
+      return jsonError(clientRes, 502, "No image result from upstream");
+    }
+    const data = results.map((b64) => ({ b64_json: b64 }));
+    clientRes.writeHead(200, { "Content-Type": "application/json" });
+    clientRes.end(JSON.stringify({ created: Math.floor(Date.now() / 1000), data }));
+  } catch (err) {
+    jsonError(clientRes, 502, err.message);
+  }
+}
+
+async function handleImageGeneration(clientReq, clientRes) {
+  let input;
+  try {
+    const body = await readBody(clientReq);
+    input = JSON.parse(body.toString());
+  } catch {
+    return jsonError(clientRes, 400, "Invalid JSON");
+  }
+
+  const prompt = input.prompt?.trim();
+  if (!prompt) return jsonError(clientRes, 400, "prompt is required");
+
+  const size = input.size || "1024x1024";
+  const n = Math.min(Math.max(input.n || 1, 1), 4);
+
+  const tool = {
+    type: "image_generation",
+    action: "generate",
+    model: IMAGE_TOOL_MODEL,
+    size,
+    output_format: "png",
+  };
+  if (input.quality) tool.quality = input.quality;
+
+  const responsesReq = buildResponsesReq(input.model, prompt, [], tool);
+
+  try {
+    const raw = await upstreamRequest("POST", "/v1/responses",
+      { "Content-Type": "application/json", ...authHeaders(clientReq) },
+      responsesReq);
+    const results = extractImagesFromSSE(raw);
+    if (results.length === 0) {
+      return jsonError(clientRes, 502, "No image generated");
+    }
+    const data = results.slice(0, n).map((b64) => ({ b64_json: b64 }));
+    clientRes.writeHead(200, { "Content-Type": "application/json" });
+    clientRes.end(JSON.stringify({ created: Math.floor(Date.now() / 1000), data }));
+  } catch (err) {
+    jsonError(clientRes, 502, err.message);
+  }
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://localhost");
   if (req.method === "POST" && url.pathname === "/v1/images/generations") {
     return handleImageGeneration(req, res);
+  }
+  if (req.method === "POST" && url.pathname === "/v1/images/edits") {
+    return handleImageEdits(req, res);
   }
   proxyRequest(req, res, url.pathname + url.search);
 });
